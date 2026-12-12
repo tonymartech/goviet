@@ -13,6 +13,9 @@ final class App: NSObject, NSApplicationDelegate {
     var shown = ""   // chữ của từ đó đang nằm trên màn hình
     var blocker: String?  // app đang bật Secure Input (macOS chặn mọi bộ gõ khi đó)
     var chord = false  // tổ hợp chuyển (⌘⇧ hoặc ⌃⇧) nhấn rồi nhả, không kèm phím khác
+    // đang ở cửa sổ Screen Sharing: máy kia tự lo bộ gõ, phím Unicode tự tạo cũng không qua được
+    var remote = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.ScreenSharing"
+    var remoteDown = Set<Int64>()  // phím đã gửi cả nhấn + nhả sang máy kia, nuốt keyUp thật
 
     var useCtrl: Bool {
         get { defaults.string(forKey: "hotkey") == "ctrl" }
@@ -45,6 +48,11 @@ final class App: NSObject, NSApplicationDelegate {
             if self?.startTap() ?? true { t.invalidate() }
         }.fire()
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.watchdog() }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] n in
+            let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            self?.remote = app?.bundleIdentifier == "com.apple.ScreenSharing"
+            self?.reset()
+        }
     }
 
     func watchdog() {
@@ -96,7 +104,15 @@ final class App: NSObject, NSApplicationDelegate {
             return pass
         case .keyDown, .keyUp:
             // bàn phím Nhật (thay Karabiner): ký hiệu theo vị trí Mac kiểu Mỹ; 英数 (102) và かな (104) thành phím cách
-            if jisSpace { JIS.toISO(event) }
+            if jisSpace && remote {
+                let code = event.getIntegerValueField(.keyboardEventKeycode)
+                if type == .keyUp, remoteDown.remove(code) != nil { return nil }
+                if type == .keyDown, let m = JIS.forRemote(event) {
+                    remoteDown.insert(code)
+                    sendRemote(proxy, event, m.code, shift: m.shift, option: m.option)
+                    return nil
+                }
+            } else if jisSpace { JIS.toISO(event) }
             let code = event.getIntegerValueField(.keyboardEventKeycode)
             if jisSpace && (code == 102 || code == 104) {
                 event.setIntegerValueField(.keyboardEventKeycode, value: 49)
@@ -105,6 +121,7 @@ final class App: NSObject, NSApplicationDelegate {
                 return pass
             }
             if type == .keyUp { return pass }
+            if remote { chord = false; reset(); return pass }
         default: reset(); return pass  // click chuột = sang chỗ khác
         }
         chord = false
@@ -151,6 +168,33 @@ final class App: NSObject, NSApplicationDelegate {
             }
         }
         return nil
+    }
+
+    /// Gửi phím JIS thay thế sang Screen Sharing; đổi tạm Shift/Option bằng sự kiện phím bổ trợ rồi trả lại như cũ.
+    func sendRemote(_ proxy: CGEventTapProxy, _ event: CGEvent, _ code: Int64, shift: Bool, option: Bool) {
+        let src = CGEventSource(stateID: .privateState)
+        let kbType = event.getIntegerValueField(.keyboardEventKeyboardType)
+        func post(_ key: Int64, _ down: Bool, _ flags: CGEventFlags, modifier: Bool = false) {
+            guard let e = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(key), keyDown: down) else { return }
+            if modifier { e.type = .flagsChanged }
+            e.flags = flags
+            e.setIntegerValueField(.keyboardEventKeyboardType, value: kbType)
+            e.setIntegerValueField(.eventSourceUserData, value: magic)
+            e.tapPostEvent(proxy)
+        }
+        // (cờ chung, cờ phím trái/phải của IOKit, cờ phím trái, mã phím trái)
+        let mods: [(CGEventFlags, UInt64, UInt64, Int64, Bool)] = [(.maskShift, 0x6, 0x2, 56, shift), (.maskAlternate, 0x60, 0x20, 58, option)]
+        var flags = event.flags
+        var changed: [(CGEventFlags, Int64)] = []
+        for (m, side, left, key, want) in mods where flags.contains(m) != want {
+            flags = want ? flags.union(m).union(CGEventFlags(rawValue: left))
+                         : flags.subtracting(m).subtracting(CGEventFlags(rawValue: side))
+            post(key, want, flags, modifier: true)
+            changed.append((m, key))
+        }
+        post(code, true, flags)
+        post(code, false, flags)
+        for (m, key) in changed.reversed() { post(key, event.flags.contains(m), event.flags, modifier: true) }
     }
 
     func reset() { keys = ""; shown = "" }
