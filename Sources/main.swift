@@ -27,6 +27,7 @@ final class App: NSObject, NSApplicationDelegate {
         set {
             defaults.set(!newValue, forKey: "noJISSpace")
             if tap != nil { stopTap(); _ = startTap() }  // tạo lại tap: khi tắt thì không nghe keyUp nữa
+            JIS.useLayout(newValue)
             refresh()
         }
     }
@@ -42,6 +43,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         refresh()
+        if jisSpace { JIS.useLayout(true) }
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
         // chờ người dùng cấp quyền Accessibility rồi tự chạy, không cần mở lại app
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in
@@ -183,7 +185,9 @@ final class App: NSObject, NSApplicationDelegate {
             e.tapPostEvent(proxy)
         }
         // (cờ chung, cờ phím trái/phải của IOKit, cờ phím trái, mã phím trái)
-        let mods: [(CGEventFlags, UInt64, UInt64, Int64, Bool)] = [(.maskShift, 0x6, 0x2, 56, shift), (.maskAlternate, 0x60, 0x20, 58, option)]
+        let raw = event.flags.rawValue  // đang giữ phím phải (0x4 Shift, 0x40 Option) thì nhả/bấm lại đúng phím phải, tránh kẹt Shift trái bên kia
+        let mods: [(CGEventFlags, UInt64, UInt64, Int64, Bool)] = [(.maskShift, 0x6, 0x2, raw & 0x6 == 0x4 ? 60 : 56, shift),
+                                                                  (.maskAlternate, 0x60, 0x20, raw & 0x60 == 0x40 ? 61 : 58, option)]
         var flags = event.flags
         var changed: [(CGEventFlags, Int64)] = []
         for (m, side, left, key, want) in mods where flags.contains(m) != want {

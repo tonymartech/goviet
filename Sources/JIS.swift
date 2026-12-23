@@ -12,9 +12,9 @@ enum JIS {
         KBGetLayoutType(Int16(truncatingIfNeeded: event.getIntegerValueField(.keyboardEventKeyboardType))) == OSType(kKeyboardJIS)
     }
 
-    /// Ký tự phím `code` ra theo bố cục hiện tại với kiểu bàn phím `type`.
-    static func translate(_ code: Int64, _ mods: UInt32, _ type: Int64) -> [UniChar]? {
-        guard let src = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+    /// Ký tự phím `code` ra theo bố cục `layout` (mặc định: bố cục đang dùng) với kiểu bàn phím `type`.
+    static func translate(_ code: Int64, _ mods: UInt32, _ type: Int64, layout: TISInputSource? = nil) -> [UniChar]? {
+        guard let src = layout ?? TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
               let ptr = TISGetInputSourceProperty(src, kTISPropertyUnicodeKeyLayoutData) else { return nil }
         let data = Unmanaged<CFData>.fromOpaque(ptr).takeUnretainedValue() as Data
         var dead: UInt32 = 0, len = 0
@@ -48,10 +48,55 @@ enum JIS {
         let shift = f.contains(.maskShift), jis = event.getIntegerValueField(.keyboardEventKeyboardType)
         guard let want = translate(code, shift ? shiftMod : 0, iso) else { return nil }
         let mainKeys = Array(Int64(0)..<65) + [93, 94]  // bỏ bàn phím số
+        let remote = source(id: "com.apple.keylayout.ABC")  // shortcut: coi máy kia dùng ABC, máy kia khác bố cục thì đọc bố cục của nó
         for (s, o) in [(shift, false), (!shift, false), (false, true)] {  // ưu tiên giữ nguyên Shift; "\" = ⌥¥
             let mods = (s ? shiftMod : 0) | (o ? optionMod : 0)
-            if let k = mainKeys.first(where: { translate($0, mods, jis) == want }) { return (k, s, o) }
+            if let k = mainKeys.first(where: { translate($0, mods, jis, layout: remote) == want }) { return (k, s, o) }
         }
         return nil
+    }
+
+    // MARK: bố cục "ABC (JIS kiểu Mỹ)" — bố cục của macOS nên chạy cả trong ô mật khẩu, nơi event tap bị Secure Input chặn
+
+    static let layoutName = "ABC (JIS kiểu Mỹ)"
+
+    static func source(id: String? = nil, name: String? = nil) -> TISInputSource? {
+        let props: [CFString: String] = id.map { [kTISPropertyInputSourceID: $0] } ?? [kTISPropertyLocalizedName: name!]
+        return (TISCreateInputSourceList(props as CFDictionary, true)?.takeRetainedValue() as? [TISInputSource])?.first
+    }
+
+    static func sourceID(_ s: TISInputSource?) -> String? {
+        s.flatMap { TISGetInputSourceProperty($0, kTISPropertyInputSourceID) }.map { Unmanaged<CFString>.fromOpaque($0).takeUnretainedValue() as String }
+    }
+
+    /// Bật: chép bố cục vào ~/Library/Keyboard Layouts, bật lên và dùng thay ABC. Tắt: trả lại ABC.
+    static func useLayout(_ on: Bool, retry: Bool = true) {
+        // máy không có bàn phím Nhật (vd Mac mini điều khiển qua Screen Sharing) thì giữ nguyên ABC
+        if on && KBGetLayoutType(Int16(LMGetKbdType())) != OSType(kKeyboardJIS) { return }
+        if on {
+            let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Keyboard Layouts")
+            let dst = dir.appendingPathComponent("GoViet JIS.keylayout")
+            if let src = Bundle.main.url(forResource: "GoViet JIS", withExtension: "keylayout"), let new = try? Data(contentsOf: src),
+               (try? Data(contentsOf: dst)) != new {
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try? new.write(to: dst)
+            }
+            TISRegisterInputSource(dst as CFURL)
+        }
+        guard let mine = source(name: layoutName) else {
+            // bố cục vừa chép vào: macOS nạp chậm một nhịp
+            if on && retry { DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                if !UserDefaults.standard.bool(forKey: "noJISSpace") { useLayout(true, retry: false) }  // người dùng chưa tắt trong lúc chờ
+            } }
+            return
+        }
+        let current = sourceID(TISCopyCurrentKeyboardInputSource()?.takeRetainedValue())
+        if on {
+            TISEnableInputSource(mine)
+            if current == "com.apple.keylayout.ABC" { TISSelectInputSource(mine) }
+        } else {
+            if current == sourceID(mine), let abc = source(id: "com.apple.keylayout.ABC") { TISEnableInputSource(abc); TISSelectInputSource(abc) }
+            TISDisableInputSource(mine)
+        }
     }
 }

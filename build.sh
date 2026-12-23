@@ -17,6 +17,7 @@ done
 lipo -create build/GoViet-arm64 build/GoViet-x86_64 -output "$APP/Contents/MacOS/GoViet"
 rm build/GoViet-arm64 build/GoViet-x86_64
 cp Info.plist "$APP/Contents/"
+mkdir -p "$APP/Contents/Resources" && cp "Resources/GoViet JIS.keylayout" "$APP/Contents/Resources/"  # sinh bằng tools/keylayout.swift
 # Ký bằng chứng chỉ tự ký cố định để macOS giữ quyền Accessibility qua các lần build (ký ad-hoc thì mỗi bản build bị coi là app mới)
 CERT="GoViet Local Signing"
 if ! security find-certificate -c "$CERT" >/dev/null 2>&1; then

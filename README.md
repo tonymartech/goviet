@@ -6,7 +6,7 @@ Bộ gõ tiếng Việt Telex cho macOS, gọn nhẹ, chạy trên thanh menu.
 - **Unicode dựng sẵn** hoặc **Unicode tổ hợp**.
 - **Tự nhận ra tiếng Anh**: gõ `research`, `keyboard`, `email`… không bị thêm dấu.
 - **⌘⇧** (hoặc ⌃⇧) để chuyển **V** (tiếng Việt) / **E** (tiếng Anh).
-- **Bàn phím Nhật (JIS)**: gõ phím ký hiệu như Mac kiểu Mỹ, phím 英数 / かな thành phím cách. Không cần Karabiner. Bật/tắt bằng công tắc trong menu.
+- **Bàn phím Nhật (JIS)**: gõ phím ký hiệu như Mac kiểu Mỹ, phím 英数 / かな thành phím cách. Không cần Karabiner. Bật/tắt bằng công tắc trong menu: khi bật, app tự thêm và chọn bố cục **ABC (JIS kiểu Mỹ)** nên gõ đúng cả trong ô mật khẩu; gõ qua Screen Sharing cũng đúng.
 
 ## Cài đặt
 
