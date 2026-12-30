@@ -16,6 +16,8 @@ final class App: NSObject, NSApplicationDelegate {
     // đang ở cửa sổ Screen Sharing: máy kia tự lo bộ gõ, phím Unicode tự tạo cũng không qua được
     var remote = NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.ScreenSharing"
     var remoteDown = Set<Int64>()  // phím đã gửi cả nhấn + nhả sang máy kia, nuốt keyUp thật
+    var chromium = false  // ô đang gõ thuộc app Chromium: xoá từng mã Unicode mỗi Backspace; xét lại đầu mỗi từ
+    var chromiumByPid: [pid_t: Bool] = [:]
 
     var useCtrl: Bool {
         get { defaults.string(forKey: "hotkey") == "ctrl" }
@@ -44,6 +46,16 @@ final class App: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         refresh()
         if jisSpace { JIS.useLayout(true) }
+        IM.install()
+        let dnc = DistributedNotificationCenter.default()
+        dnc.addObserver(forName: .init("com.apple.Carbon.TISNotifySelectedKeyboardInputSourceChanged"), object: nil, queue: .main) { [weak self] _ in
+            self?.refresh()
+        }
+        // người dùng vừa thêm Gõ Việt trong Cài đặt: chọn luôn để sẵn sàng khi Secure Input
+        dnc.addObserver(forName: .init("com.apple.Carbon.TISNotifyEnabledKeyboardInputSourcesChanged"), object: nil, queue: .main) { [weak self] _ in
+            IM.install(retry: false); self?.refresh()
+        }
+        dnc.addObserver(forName: .init("com.goviet.GoViet.changed"), object: nil, queue: .main) { [weak self] _ in self?.refresh() }
         AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
         // chờ người dùng cấp quyền Accessibility rồi tự chạy, không cần mở lại app
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] t in
@@ -59,6 +71,8 @@ final class App: NSObject, NSApplicationDelegate {
 
     func watchdog() {
         if let tap, !CGEvent.tapIsEnabled(tap: tap) { CGEvent.tapEnable(tap: tap, enable: true) }
+        if tap != nil, !tapIsFirst() { stopTap(); reset(); if !startTap() { refresh() } }  // tạo lại hỏng thì icon báo lỗi
+        if tap == nil { _ = startTap() }  // thử lại mỗi giây
         var now: String?
         if IsSecureEventInputEnabled() {
             let pid = (CGSessionCopyCurrentDictionary() as? [String: Any])?["kCGSSessionSecureInputPID"] as? Int
@@ -68,6 +82,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func startTap() -> Bool {
+        if tap != nil { return true }
         guard AXIsProcessTrusted() else { return false }
         let types: [CGEventType] = [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown] + (jisSpace ? [.keyUp] : [])
         let mask = types.reduce(CGEventMask(0)) { $0 | (1 << $1.rawValue) }
@@ -85,6 +100,19 @@ final class App: NSObject, NSApplicationDelegate {
         return true
     }
 
+    /// Screen Sharing (RFBEventHelperd) chèn tap lên đầu và gửi phím sang máy kia trước khi Gõ Việt kịp đổi phím Nhật;
+    /// tap nào chặn phím đứng trước tap mình thì tạo lại để về đầu hàng.
+    func tapIsFirst() -> Bool {
+        var n: UInt32 = 0
+        CGGetEventTapList(0, nil, &n)
+        var list = [CGEventTapInformation](repeating: CGEventTapInformation(), count: Int(n))
+        CGGetEventTapList(n, &list, &n)
+        let first = list.prefix(Int(n)).first {
+            $0.enabled && $0.options == .defaultTap && $0.tapPoint == .cgSessionEventTap && $0.eventsOfInterest & (1 << CGEventType.keyDown.rawValue) != 0
+        }
+        return first.map { $0.tappingProcess == getpid() } ?? true
+    }
+
     func stopTap() {
         if let tap { CGEvent.tapEnable(tap: tap, enable: false); CFMachPortInvalidate(tap) }
         if let tapSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), tapSource, .commonModes) }
@@ -98,6 +126,8 @@ final class App: NSObject, NSApplicationDelegate {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return pass
         case .flagsChanged:
+            // lúc Secure Input bộ gõ hệ thống tự bắt ⌘⇧/⌃⇧; tap không thấy phím thường nên cũng đếm thì đổi V/E 2 lần
+            if IsSecureEventInputEnabled() && IM.isSelected() { chord = false; return pass }
             let f = event.flags.intersection([.maskControl, .maskShift, .maskCommand, .maskAlternate])
             let combo: CGEventFlags = [useCtrl ? .maskControl : .maskCommand, .maskShift]
             if f == combo { chord = true }
@@ -143,6 +173,7 @@ final class App: NSObject, NSApplicationDelegate {
         guard len == 1, let s = Unicode.Scalar(buf[0]), s.isASCII, Character(s).isLetter else {
             reset(); return pass  // space, số, dấu câu, Enter, mũi tên... kết thúc từ
         }
+        if keys.isEmpty { chromium = focusedIsChromium() }
         keys.append(Character(s))
         return apply(proxy, pass, typed: String(s))
     }
@@ -150,7 +181,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// Đưa màn hình từ `shown` sang chữ mới; nếu phím gốc tự làm đúng việc đó thì cho nó đi qua.
     func apply(_ proxy: CGEventTapProxy, _ original: Unmanaged<CGEvent>, typed: String?) -> Unmanaged<CGEvent>? {
         let new = Telex.render(keys, combining: combining)
-        let (back, insert) = Telex.diff(shown, new)
+        let (back, insert) = Telex.diff(shown, new, perScalar: chromium)
         shown = new
         if typed == nil ? (back == 1 && insert.isEmpty) : (back == 0 && insert == typed) { return original }
 
@@ -175,7 +206,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// Gửi phím JIS thay thế sang Screen Sharing; đổi tạm Shift/Option bằng sự kiện phím bổ trợ rồi trả lại như cũ.
     func sendRemote(_ proxy: CGEventTapProxy, _ event: CGEvent, _ code: Int64, shift: Bool, option: Bool) {
         let src = CGEventSource(stateID: .privateState)
-        let kbType = event.getIntegerValueField(.keyboardEventKeyboardType)
+        let kbType = JIS.ansi  // máy kia dịch theo kiểu bàn phím Mỹ, ghi đúng kiểu đó cho khớp
         func post(_ key: Int64, _ down: Bool, _ flags: CGEventFlags, modifier: Bool = false) {
             guard let e = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(key), keyDown: down) else { return }
             if modifier { e.type = .flagsChanged }
@@ -203,7 +234,34 @@ final class App: NSObject, NSApplicationDelegate {
 
     func reset() { keys = ""; shown = "" }
 
+    /// App đang nhận phím (Spotlight, popover thanh menu không làm đổi app phía trước nên hỏi Accessibility).
+    func focusedIsChromium() -> Bool {
+        let sys = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(sys, 0.05)  // đang ở trong event tap, không được chờ lâu
+        var v: CFTypeRef?
+        var pid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+        if AXUIElementCopyAttributeValue(sys, kAXFocusedApplicationAttribute as CFString, &v) == .success, let v,
+           CFGetTypeID(v) == AXUIElementGetTypeID() { AXUIElementGetPid(v as! AXUIElement, &pid) }
+        if let known = chromiumByPid[pid] { return known }
+        let yes = App.isChromium(NSRunningApplication(processIdentifier: pid))
+        chromiumByPid[pid] = yes
+        return yes
+    }
+
+    /// Chrome, Edge, Lark, app Electron (Claude, ChatGPT, Notion…), trình duyệt antidetect: Backspace chỉ xoá dấu tổ hợp chứ không xoá cả "ị".
+    /// Nhận bằng icudtl.dat (dữ liệu ICU mà mọi bản Chromium/Electron đều mang theo), kể cả khi framework bị đổi tên.
+    static func isChromium(_ app: NSRunningApplication?) -> Bool {
+        guard let app else { return false }
+        if let id = app.bundleIdentifier, ["com.google.Chrome", "com.microsoft.edgemac", "com.brave.Browser"].contains(where: id.hasPrefix) {
+            return true  // cả app web cài từ trình duyệt (vỏ không mang framework)
+        }
+        guard let dir = app.bundleURL?.appendingPathComponent("Contents/Frameworks"),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return false }
+        return names.contains { FileManager.default.fileExists(atPath: dir.appendingPathComponent("\($0)/Resources/icudtl.dat").path) }
+    }
+
     func refresh() {
+        let blocker = IM.isSelected() ? nil : self.blocker  // bộ gõ hệ thống đỡ thay lúc Secure Input
         let mark = tap == nil ? "exclamationmark.triangle.fill" : blocker == nil ? nil : "lock.fill"
         status.button?.image = Badge.image(vietnamese ? "V" : "E", filled: vietnamese && tap != nil, mark: mark)
         status.button?.title = ""
@@ -228,6 +286,7 @@ final class App: NSObject, NSApplicationDelegate {
         m.addItem(.separator())
         m.addItem(item("Khởi động cùng máy", #selector(toggleLogin), SMAppService.mainApp.status == .enabled))
         if tap == nil { m.addItem(item("⚠️ Cấp quyền Accessibility…", #selector(openAccessibility), false)) }
+        if !IM.isEnabled() { m.addItem(item("➕ Thêm Gõ Việt vào Nguồn nhập (gõ được cả khi bị khoá mật khẩu)…", #selector(openInputSources), false)) }
         m.addItem(.separator())
         m.addItem(item("Thoát", #selector(quit), false))
         status.menu = m
@@ -280,6 +339,9 @@ final class App: NSObject, NSApplicationDelegate {
     }
     @objc func openAccessibility() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+    }
+    @objc func openInputSources() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
     }
     @objc func quit() { NSApp.terminate(nil) }
 }

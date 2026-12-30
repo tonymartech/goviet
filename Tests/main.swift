@@ -47,5 +47,54 @@ func df(_ o: String, _ n: String, _ b: Int, _ i: String) {
 }
 df("tieng", "tiếng", 3, "ếng"); df("ngươi", "người", 2, "ời"); df("ab", "abc", 0, "c"); df("hoà", "hòa", 2, "òa"); df("a", "", 1, "")
 
+// app Chromium xoá từng mã Unicode mỗi Backspace: gõ tổ hợp "nhatja" từng ra "nhaật", "vietje" ra "vieệt"
+func chromium(_ w: String) -> String {
+    var keys = "", shown = "", screen: [Unicode.Scalar] = []
+    for ch in w {
+        keys.append(ch); let n = Telex.render(keys, combining: true)
+        let d = Telex.diff(shown, n, perScalar: true); shown = n
+        screen.removeLast(d.backspaces); screen += d.insert.unicodeScalars
+    }
+    var s = ""; s.unicodeScalars.append(contentsOf: screen); return s
+}
+for (w, want) in [("nhatja", "nhật"), ("vietje", "việt"), ("tiesnge", "tiếng"), ("tiengse", "tiếng")] {
+    if chromium(w) != Telex.render(w, combining: true) || chromium(w).precomposedStringWithCanonicalMapping != want {
+        fails += 1; print("FAIL chromium \(w) -> \(chromium(w))")
+    }
+}
+// bộ gõ hệ thống: client giả giữ chữ đã chốt + chữ đang gạch chân; phím bộ gõ trả lại thì app tự gõ ra
+final class Screen: TextClient {
+    var text = "", marked = ""
+    func mark(_ s: String) { marked = s }
+    func insert(_ s: String) { text += s; marked = "" }
+}
+func ime(_ input: [(String, UInt16)], cmd: Bool = false, on: Bool = true) -> Screen {
+    let c = Composer(), scr = Screen()
+    for (t, code) in input where !c.keyDown(code: code, text: t, command: cmd, control: false, option: false,
+                                            vietnamese: on, combining: false, client: scr) {
+        if code == 51 { if !scr.text.isEmpty { scr.text.removeLast() } } else { scr.text += t }
+    }
+    return scr
+}
+func typed(_ s: String) -> [(String, UInt16)] { s.map { $0 == "<" ? ("", 51) : (String($0), 0) } }
+for (k, want) in [("nhatja vietje ", "nhật việt "), ("research ", "research "), ("tieengs.", "tiếng."),
+                  ("vieet<j ", "việ "), ("ab<<<c ", "c "), ("dd ", "đ ")] {
+    let s = ime(typed(k))
+    if s.text != want || !s.marked.isEmpty { fails += 1; print("FAIL ime \(k) -> \(s.text)|\(s.marked)") }
+}
+if ime(typed("vieet")).marked != "viêt" { fails += 1; print("FAIL ime marked") }
+if ime(typed("as ")).text != "á " || ime(typed("as "), on: false).text != "as " { fails += 1; print("FAIL ime V/E") }
+let cmdC = Composer(), cs = Screen()
+_ = cmdC.keyDown(code: 0, text: "a", command: false, control: false, option: false, vietnamese: true, combining: false, client: cs)
+if cmdC.keyDown(code: 1, text: "s", command: true, control: false, option: false, vietnamese: true, combining: false, client: cs) || cs.text != "a" {
+    fails += 1; print("FAIL ime ⌘ phải chốt chữ rồi trả phím tắt cho app")
+}
+let ch = Composer()
+let seq = [(true, false, true), (false, false, false)].map { ch.flags(command: $0.0, control: $0.1, shift: $0.2, option: false, useCtrl: false) }
+_ = ch.flags(command: true, control: false, shift: true, option: false, useCtrl: false)
+_ = ch.keyDown(code: 0, text: "a", command: true, control: false, option: false, vietnamese: true, combining: false, client: Screen())
+if seq != [false, true] || ch.flags(command: false, control: false, shift: false, option: false, useCtrl: false) {
+    fails += 1; print("FAIL ime ⌘⇧ chuyển V/E")
+}
 print(fails == 0 ? "OK: tất cả test pass" : "\(fails) test fail")
 exit(fails == 0 ? 0 : 1)

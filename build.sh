@@ -5,12 +5,12 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
 
-swiftc Sources/Telex.swift Tests/main.swift -o build/telex-test && build/telex-test
+swiftc Sources/Telex.swift Sources/Composer.swift Tests/main.swift -o build/telex-test && build/telex-test
 
 APP=build/GoViet.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
-SRC=(Sources/Telex.swift Sources/Badge.swift Sources/JIS.swift Sources/main.swift)
+SRC=(Sources/Telex.swift Sources/Badge.swift Sources/JIS.swift Sources/IM.swift Sources/main.swift)
 for ARCH in arm64 x86_64; do
   swiftc -O -target $ARCH-apple-macos13 "${SRC[@]}" -o build/GoViet-$ARCH
 done
@@ -29,6 +29,16 @@ if ! security find-certificate -c "$CERT" >/dev/null 2>&1; then
   security import "$T/id.p12" -k ~/Library/Keychains/login.keychain-db -P goviet -T /usr/bin/codesign
   echo "Đã tạo chứng chỉ \"$CERT\" trong login keychain"
 fi
+# bộ gõ hệ thống, nằm trong Resources để app thanh menu tự cài vào ~/Library/Input Methods
+IM="$APP/Contents/Resources/GoVietIM.app"
+mkdir -p "$IM/Contents/MacOS" "$IM/Contents/Resources"
+for ARCH in arm64 x86_64; do
+  swiftc -O -target $ARCH-apple-macos13 Sources/Telex.swift Sources/Composer.swift IM/main.swift -o build/GoVietIM-$ARCH
+done
+lipo -create build/GoVietIM-arm64 build/GoVietIM-x86_64 -output "$IM/Contents/MacOS/GoVietIM"
+rm build/GoVietIM-arm64 build/GoVietIM-x86_64
+cp IM/Info.plist "$IM/Contents/" && cp -R IM/menu.tiff IM/en.lproj IM/vi.lproj "$IM/Contents/Resources/"  # icon sinh bằng tools/icon.swift
+codesign --force -s "$CERT" "$IM"
 codesign --force -s "$CERT" "$APP"
 
 if [ "${1:-}" = release ]; then

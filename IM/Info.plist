@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>vi</string>
+	<key>CFBundleExecutable</key><string>GoVietIM</string>
+	<key>CFBundleIdentifier</key><string>com.goviet.inputmethod.GoViet</string>
+	<key>CFBundleName</key><string>Gõ Việt</string>
+	<key>CFBundleDisplayName</key><string>Gõ Việt</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>1.2</string>
+	<key>CFBundleVersion</key><string>2</string>
+	<key>LSBackgroundOnly</key><true/>
+	<key>LSMinimumSystemVersion</key><string>13.0</string>
+	<key>NSPrincipalClass</key><string>NSApplication</string>
+	<key>InputMethodConnectionName</key><string>com.goviet.inputmethod.GoViet_Connection</string>
+	<key>InputMethodServerControllerClass</key><string>GoVietController</string>
+	<key>TISInputSourceID</key><string>com.goviet.inputmethod.GoViet</string>
+	<key>TISIntendedLanguage</key><string>vi</string>
+	<key>TISIconIsTemplate</key><true/>
+	<key>tsInputMethodIconFileKey</key><string>menu.tiff</string>
+	<!-- macOS 26 chỉ bật được bộ gõ có ít nhất một chế độ nhập (bộ gõ không chế độ: TISEnableInputSource báo OK mà không bật) -->
+	<key>ComponentInputModeDict</key>
+	<dict>
+		<key>tsInputModeListKey</key>
+		<dict>
+			<key>com.goviet.inputmethod.GoViet.VI</key>
+			<dict>
+				<key>TISInputSourceID</key><string>com.goviet.inputmethod.GoViet.VI</string>
+				<key>TISIntendedLanguage</key><string>vi</string>
+				<key>tsInputModeScriptKey</key><string>smRoman</string>
+				<key>tsInputModeMenuIconFileKey</key><string>menu.tiff</string>
+				<key>tsInputModePrimaryInScriptKey</key><true/>
+				<key>tsInputModeIsVisibleKey</key><true/>
+				<key>tsInputModeDefaultStateKey</key><true/>
+			</dict>
+		</dict>
+		<key>tsVisibleInputModeOrderedArrayKey</key>
+		<array><string>com.goviet.inputmethod.GoViet.VI</string></array>
+	</dict>
+	<key>tsInputMethodCharacterRepertoireKey</key><array><string>Latn</string></array>
+</dict>
+</plist>

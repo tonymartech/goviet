@@ -165,11 +165,12 @@ enum Telex {
     }
 
     /// Từ chữ cũ trên màn hình -> chữ mới: số lần Backspace cần gửi + phần chữ cần gõ thêm.
-    static func diff(_ old: String, _ new: String) -> (backspaces: Int, insert: String) {
+    /// perScalar: app xoá từng mã Unicode mỗi Backspace (Chromium/Electron), app macOS gốc xoá cả chữ có dấu tổ hợp.
+    static func diff(_ old: String, _ new: String, perScalar: Bool = false) -> (backspaces: Int, insert: String) {
         let o = Array(old), n = Array(new)
         var p = 0
         while p < o.count && p < n.count && o[p] == n[p] { p += 1 }
-        return (o.count - p, String(n[p...]))
+        return (perScalar ? String(o[p...]).unicodeScalars.count : o.count - p, String(n[p...]))
     }
 
     /// Xoá 1 chữ đang hiển thị rồi mã hoá ngược thành phím Telex; từ đã thành chữ thường thì giữ nguyên là chữ thường.

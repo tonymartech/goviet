@@ -3,7 +3,7 @@ import Carbon
 /// Bàn phím Nhật (JIS) gõ như bàn phím Mac kiểu Mỹ: đọc lại phím ký hiệu theo kiểu ISO,
 /// giống bàn phím ảo của Karabiner (keyboard_type_v2 = iso).
 enum JIS {
-    static let iso: Int64 = 41
+    static let iso: Int64 = 41, ansi: Int64 = 40
     // chỉ các phím ra khác nhau giữa JIS và ISO (hàng số + ký hiệu); mũi tên/Enter/chữ cái không đụng tới
     static let keys: Set<Int64> = [18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 33, 39, 41, 42]
     static let shiftMod = UInt32(shiftKey >> 8), optionMod = UInt32(optionKey >> 8), capsMod = UInt32(alphaLock >> 8)
@@ -39,19 +39,19 @@ enum JIS {
         if f.isDisjoint(with: [.maskAlternate, .maskControl]) { event.keyboardSetUnicodeString(stringLength: buf.count, unicodeString: buf) }
     }
 
-    /// Screen Sharing chỉ gửi mã phím, máy kia đọc theo kiểu JIS nên đổi chữ như `toISO` không ăn.
-    /// Tìm phím JIS (+ Shift/Option) ra đúng ký tự kiểu Mỹ, vd Shift+; (":") → phím ":" riêng của JIS.
+    /// Screen Sharing chỉ gửi mã phím nên đổi chữ như `toISO` không ăn. Máy kia (macOS 26.5) dịch theo kiểu bàn phím Mỹ
+    /// dù sự kiện ghi JIS, nên tìm phím kiểu Mỹ (+ Shift/Option) ra đúng ký tự muốn gõ rồi gửi kèm kiểu Mỹ.
     static func forRemote(_ event: CGEvent) -> (code: Int64, shift: Bool, option: Bool)? {
         let code = event.getIntegerValueField(.keyboardEventKeycode)
         let f = event.flags
         guard keys.contains(code), isJIS(event), f.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate]) else { return nil }
-        let shift = f.contains(.maskShift), jis = event.getIntegerValueField(.keyboardEventKeyboardType)
+        let shift = f.contains(.maskShift)
         guard let want = translate(code, shift ? shiftMod : 0, iso) else { return nil }
         let mainKeys = Array(Int64(0)..<65) + [93, 94]  // bỏ bàn phím số
         let remote = source(id: "com.apple.keylayout.ABC")  // shortcut: coi máy kia dùng ABC, máy kia khác bố cục thì đọc bố cục của nó
         for (s, o) in [(shift, false), (!shift, false), (false, true)] {  // ưu tiên giữ nguyên Shift; "\" = ⌥¥
             let mods = (s ? shiftMod : 0) | (o ? optionMod : 0)
-            if let k = mainKeys.first(where: { translate($0, mods, jis, layout: remote) == want }) { return (k, s, o) }
+            if let k = mainKeys.first(where: { translate($0, mods, ansi, layout: remote) == want }) { return (k, s, o) }
         }
         return nil
     }
